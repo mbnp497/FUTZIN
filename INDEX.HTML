@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Minijogo de Futebol - 5 Jogadores (arquivo único)</title>
+  <style>
+    /* Estilo simples para o canvas e informações */
+    body{font-family:system-ui,Segoe UI,Roboto,Arial;margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;background:#0b6623;color:#fff}
+    h1{font-size:18px;margin:10px}
+    #gameBox{display:flex;gap:12px;align-items:flex-start}
+    canvas{background:linear-gradient(#0a6b2a,#0b5e22);border:6px solid #237a2d;border-radius:8px}
+    #info{width:260px}
+    .panel{background:rgba(0,0,0,0.25);padding:10px;border-radius:8px}
+    button{padding:8px 12px;border-radius:6px;border:none;background:#ffdd57;color:#000;cursor:pointer}
+    small{color:#ddd}
+  </style>
+</head>
+<body>
+  <h1>Minijogo de Futebol — Você (azul) vs robôs (vermelho) — 5 jogadores no campo</h1>
+  <div id="gameBox">
+    <canvas id="c" width="900" height="540"></canvas>
+    <div id="info" class="panel">
+      <p><strong>Como jogar</strong></p>
+      <p>Use as teclas <strong>W A S D</strong> ou <strong>setas</strong> para mover seu jogador.</p>
+      <p>Pressione <strong>Espaço</strong> para chutar quando estiver perto da bola.</p>
+      <p><small>Objetivo: marcar gol na meta direita enquanto os robôs tentam marcar na sua meta.</small></p>
+      <p><strong>Placar</strong></p>
+      <div id="score">Você: 0 — Robôs: 0</div>
+      <div style="height:10px"></div>
+      <button id="reset">Reiniciar jogo</button>
+      <div style="height:10px"></div>
+      <p><small>Arquivo único: HTML + CSS + JS em um único script.</small></p>
+    </div>
+  </div>
+
+  <script>
+  // --- Configurações e utilitários ---
+  const canvas = document.getElementById('c');
+  const ctx = canvas.getContext('2d');
+  const W = canvas.width, H = canvas.height;
+
+  // Jogadores e bola (5 jogadores totais: 1 jogador humano + 4 robôs)
+  const PLAYER_COUNT = 5;
+  const players = [];
+
+  const keys = { left:false, right:false, up:false, down:false, kick:false };
+
+  const clamp = (v,min,max)=> Math.max(min,Math.min(max,v));
+  const dist = (a,b)=> Math.hypot(a.x-b.x,a.y-b.y);
+
+  // Bola
+  const ball = { x: W/2, y: H/2, vx:0, vy:0, r:8 };
+  const FRICTION = 0.99;
+
+  let score = { player:0, bots:0 };
+
+  // Cria jogadores: 0 = humano (azul), 1..4 = robôs (vermelho). Posição inicial espalhada.
+  function initPlayers(){
+    players.length = 0;
+    // jogador humano
+    players.push({id:0,x:W*0.25,y:H/2,r:12,speed:2.6,color:'#1E90FF',team:'you'});
+    // 4 robôs
+    players.push({id:1,x:W*0.6,y:H*0.25,r:12,speed:2.2,color:'#FF4444',team:'bots'});
+    players.push({id:2,x:W*0.6,y:H*0.75,r:12,speed:2.2,color:'#FF6666',team:'bots'});
+    players.push({id:3,x:W*0.75,y:H*0.35,r:12,speed:2.0,color:'#FF4444',team:'bots'});
+    players.push({id:4,x:W*0.75,y:H*0.65,r:12,speed:2.0,color:'#FF6666',team:'bots'});
+  }
+
+  initPlayers();
+
+  // Controles
+  window.addEventListener('keydown', e=>{
+    const k = e.key.toLowerCase();
+    if(k==='arrowleft' || k==='a') keys.left=true;
+    if(k==='arrowright' || k==='d') keys.right=true;
+    if(k==='arrowup' || k==='w') keys.up=true;
+    if(k==='arrowdown' || k==='s') keys.down=true;
+    if(e.code==='Space') { keys.kick = true; e.preventDefault(); }
+  });
+  window.addEventListener('keyup', e=>{
+    const k = e.key.toLowerCase();
+    if(k==='arrowleft' || k==='a') keys.left=false;
+    if(k==='arrowright' || k==='d') keys.right=false;
+    if(k==='arrowup' || k==='w') keys.up=false;
+    if(k==='arrowdown' || k==='s') keys.down=false;
+    if(e.code==='Space') keys.kick=false;
+  });
+
+  document.getElementById('reset').addEventListener('click', ()=>{
+    score.player = 0; score.bots = 0; resetPositions(); updateScore();
+  });
+
+  function resetPositions(){
+    initPlayers();
+    ball.x = W/2; ball.y = H/2; ball.vx = ball.vy = 0;
+  }
+
+  // Lógica simples de IA para robôs: perseguir bola, e chutar quando perto
+  function botAI(p){
+    // Se estiver muito perto da bola, tente chutar para a esquerda (sua meta) ou para a direita (meta inimiga) aleatoriamente
+    const d = dist(p, ball);
+    if(d < 30){
+      // força de chute para direita ou esquerda dependendo da posição relativa do jogador (se estiver mais para a esquerda chuta para direita)
+      const direction = (ball.x < W/2) ? 1 : -1; // bots preferem chutar para a meta do jogador (pro eixo oposto)
+      const strength = 3 + Math.random()*2;
+      ball.vx += direction * strength;
+      ball.vy += (Math.random()-0.5) * strength;
+    } else {
+      // mover em direção à bola com alguma imprecisão
+      const angle = Math.atan2(ball.y - p.y, ball.x - p.x) + (Math.random()-0.5)*0.6;
+      p.x += Math.cos(angle) * p.speed * (0.85 + Math.random()*0.3);
+      p.y += Math.sin(angle) * p.speed * (0.85 + Math.random()*0.3);
+    }
+    // evitar sair do campo
+    p.x = clamp(p.x, 20, W-20);
+    p.y = clamp(p.y, 20, H-20);
+  }
+
+  // Atualiza física: bola movimento, colisões simples com jogadores
+  function updatePhysics(){
+    // Movimento da bola
+    ball.x += ball.vx;
+    ball.y += ball.vy;
+    ball.vx *= FRICTION; ball.vy *= FRICTION;
+
+    // colisão bola com paredes (rebote nas linhas de fundo são gols?) - metas simples: espaço vertical no centro
+    const goalHeight = 140;
+    // meta esquerda
+    if(ball.x - ball.r <= 0){
+      if(ball.y > H/2 - goalHeight/2 && ball.y < H/2 + goalHeight/2){
+        // gol dos bots (porque bola entrou na sua meta esquerda)
+        score.bots++;
+        updateScore();
+        flashMessage('Gol dos robôs!');
+        resetPositions();
+        return;
+      } else { ball.x = ball.r; ball.vx *= -0.6; }
+    }
+    // meta direita
+    if(ball.x + ball.r >= W){
+      if(ball.y > H/2 - goalHeight/2 && ball.y < H/2 + goalHeight/2){
+        // gol do jogador
+        score.player++;
+        updateScore();
+        flashMessage('Você marcou!');
+        resetPositions();
+        return;
+      } else { ball.x = W - ball.r; ball.vx *= -0.6; }
+    }
+    // top/bottom
+    if(ball.y - ball.r <= 0){ ball.y = ball.r; ball.vy *= -0.6; }
+    if(ball.y + ball.r >= H){ ball.y = H - ball.r; ball.vy *= -0.6; }
+
+    // colisões bola-jogador
+    for(const p of players){
+      const d = dist(p, ball);
+      if(d < p.r + ball.r){
+        // repulsão simples e transferência de velocidade
+        const angle = Math.atan2(ball.y - p.y, ball.x - p.x);
+        const overlap = p.r + ball.r - d;
+        ball.x += Math.cos(angle) * overlap;
+        ball.y += Math.sin(angle) * overlap;
+        // se jogador for o humano e apertou espaço -> chute mais forte para frente
+        const kickStrength = (p.id===0 && keys.kick) ? 5.5 : 2.2;
+        // direção do chute: se humano controlando, chute na direção do movimento; se bot, chute para meta adversária
+        if(p.id === 0){
+          // direção baseada nas teclas
+          let dx = 0, dy = 0;
+          if(keys.left) dx -= 1; if(keys.right) dx += 1; if(keys.up) dy -=1; if(keys.down) dy +=1;
+          if(dx === 0 && dy === 0){ // se parado, chute em direção ao gol adversário (direita)
+            dx = 1;
+          }
+          const mag = Math.hypot(dx,dy) || 1;
+          ball.vx += (dx/mag) * kickStrength;
+          ball.vy += (dy/mag) * kickStrength;
+        } else {
+          // bots chutam aleatoriamente para a esquerda (meta do jogador) com variação
+          const direction = (p.x > W/2) ? -1 : 1; // se estiver à direita chuta para a esquerda
+          ball.vx += direction * (kickStrength * (0.8 + Math.random()*0.8));
+          ball.vy += (Math.random()-0.5) * kickStrength;
+        }
+      }
+    }
+  }
+
+  // Render do campo, jogadores, bola e HUD
+  function render(){
+    // fundo já pelo CSS; desenhar marcações
+    ctx.clearRect(0,0,W,H);
+
+    // linhas do campo
+    ctx.fillStyle = '#1d7a3a';
+    ctx.fillRect(0,0,W,H);
+    ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    // linhas externas
+    ctx.strokeRect(40,20,W-80,H-40);
+    // linha do meio
+    ctx.beginPath(); ctx.moveTo(W/2,20); ctx.lineTo(W/2,H-20); ctx.stroke();
+    // circulo central
+    ctx.beginPath(); ctx.arc(W/2,H/2,60,0,Math.PI*2); ctx.stroke();
+    // metas (representação simples)
+    const goalW = 8;
+    const goalH = 140;
+    ctx.fillStyle = '#fff';
+    // esquerda
+    ctx.fillRect(32, H/2 - goalH/2, goalW, goalH);
+    // direita
+    ctx.fillRect(W-40, H/2 - goalH/2, goalW, goalH);
+
+    // desenhar bola
+    ctx.beginPath(); ctx.fillStyle = '#fff'; ctx.arc(ball.x, ball.y, ball.r, 0, Math.PI*2); ctx.fill();
+    ctx.strokeStyle='#000'; ctx.lineWidth=1; ctx.stroke();
+
+    // desenhar jogadores
+    for(const p of players){
+      ctx.beginPath(); ctx.fillStyle = p.color; ctx.arc(p.x, p.y, p.r, 0, Math.PI*2); ctx.fill();
+      // contorno
+      ctx.strokeStyle = '#000'; ctx.lineWidth = 1; ctx.stroke();
+      // indicador de id
+      ctx.fillStyle = '#fff'; ctx.font = '11px sans-serif'; ctx.textAlign='center'; ctx.textBaseline='middle';
+      ctx.fillText(p.id===0 ? 'VOCÊ' : 'BOT', p.x, p.y - p.r - 10);
+    }
+
+    // HUD: instruções rápidas
+    ctx.fillStyle='rgba(0,0,0,0.25)'; ctx.fillRect(8,8,200,52);
+    ctx.fillStyle='#fff'; ctx.font='14px sans-serif'; ctx.fillText('Use W A S D ou setas para mover. Espaço para chutar.', 16, 28);
+    ctx.fillText(`Placar - Você: ${score.player}  Robôs: ${score.bots}`, 16, 46);
+  }
+
+  // Atualiza movimentos do jogador e bots
+  function update(){
+    // movimento do jogador humano (players[0])
+    const p = players[0];
+    let dx=0, dy=0;
+    if(keys.left) dx -= 1; if(keys.right) dx += 1; if(keys.up) dy -=1; if(keys.down) dy +=1;
+    if(dx||dy){
+      const mag = Math.hypot(dx,dy) || 1;
+      p.x += (dx/mag) * p.speed * 1.2;
+      p.y += (dy/mag) * p.speed * 1.2;
+    }
+    p.x = clamp(p.x, 16, W-16); p.y = clamp(p.y, 16, H-16);
+
+    // bots AI
+    for(let i=1;i<players.length;i++){
+      botAI(players[i]);
+    }
+
+    updatePhysics();
+  }
+
+  // Mensagem rápida no centro ao marcar gol
+  let flashTimer = 0; let flashText = '';
+  function flashMessage(t){ flashText = t; flashTimer = 120; }
+
+  function drawFlash(){
+    if(flashTimer>0){
+      ctx.fillStyle = `rgba(0,0,0,${0.5})`;
+      ctx.fillRect(W/2-160,H/2-40,320,80);
+      ctx.fillStyle = '#fff'; ctx.font='28px sans-serif'; ctx.textAlign='center'; ctx.fillText(flashText, W/2, H/2+8);
+      flashTimer--;
+    }
+  }
+
+  function loop(){
+    update(); render(); drawFlash();
+    requestAnimationFrame(loop);
+  }
+
+  function updateScore(){
+    document.getElementById('score').innerText = `Você: ${score.player} — Robôs: ${score.bots}`;
+  }
+
+  // reinicia posições ao carregar
+  resetPositions(); updateScore();
+  loop();
+
+  // dica: clique no canvas para focar teclas
+  canvas.addEventListener('click', ()=> canvas.focus());
+  canvas.setAttribute('tabindex',0);
+  </script>
+</body>
+</html>
